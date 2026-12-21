@@ -1,0 +1,40 @@
+# Italiano
+menu.file = _File
+menu.quit = _Esci
+menu.view = _Visualizza
+menu.fullscreen = _Schermo intero
+menu.tools = S_trumenti
+menu.settings = _Preferenze…
+menu.help = _Aiuto
+menu.about = _Informazioni
+
+idle.ready = Pronto a ricevere contenuti
+idle.hint = Dal telefono o dal PC, scegli questo dispositivo come TV o lettore multimediale (DLNA).
+idle.remote = Telecomando:
+idle.no_network = Nessuna rete connessa.
+idle.loading = Caricamento…
+idle.now_playing = In riproduzione:
+idle.paused = In pausa:
+idle.error = Impossibile riprodurre il contenuto.
+
+settings.title = Preferenze
+settings.name = Nome in rete
+settings.port = Porta HTTP
+settings.interface = Interfaccia di rete
+settings.interface_all = Tutte
+settings.language = Lingua
+settings.language_system = Lingua del sistema
+settings.fullscreen_on_play = Schermo intero durante la riproduzione
+settings.start_fullscreen = Avvia a schermo intero
+settings.language_restart = La lingua verrà applicata al riavvio dell'applicazione.
+
+button.ok = _OK
+button.cancel = _Annulla
+
+error.title = Errore
+error.port = Impossibile aprire la porta di rete. Verifica che nessun altro programma la stia usando.
+error.network = Impossibile avviare la rete.
+error.player = Impossibile avviare il lettore video (mpv).
+
+about.description = Trasforma questo computer in un televisore che riceve video, musica e immagini dalla rete (DLNA). In memoria della tartaruga dell’isola Pinta (Chelonoidis abingdonii) e di George il Solitario.
+about.license = Licenza MIT

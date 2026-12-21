@@ -1,0 +1,40 @@
+# English
+menu.file = _File
+menu.quit = _Quit
+menu.view = _View
+menu.fullscreen = _Full screen
+menu.tools = _Tools
+menu.settings = _Preferences…
+menu.help = _Help
+menu.about = _About
+
+idle.ready = Ready to receive content
+idle.hint = From your phone or PC, choose this device as a TV or media player (DLNA).
+idle.remote = Remote control:
+idle.no_network = No network connected.
+idle.loading = Loading…
+idle.now_playing = Playing:
+idle.paused = Paused:
+idle.error = The content could not be played.
+
+settings.title = Preferences
+settings.name = Network name
+settings.port = HTTP port
+settings.interface = Network interface
+settings.interface_all = All
+settings.language = Language
+settings.language_system = System language
+settings.fullscreen_on_play = Full screen when playing
+settings.start_fullscreen = Start in full screen
+settings.language_restart = The language will be applied when the application restarts.
+
+button.ok = _OK
+button.cancel = _Cancel
+
+error.title = Error
+error.port = The network port could not be opened. Check that no other program is using it.
+error.network = The network could not be started.
+error.player = The video player (mpv) could not be started.
+
+about.description = Turns this computer into a TV that receives video, music and pictures over the network (DLNA). In memory of the Pinta Island tortoise (Chelonoidis abingdonii) and Lonesome George.
+about.license = MIT License

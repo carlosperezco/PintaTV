@@ -1,0 +1,40 @@
+# Español
+menu.file = _Archivo
+menu.quit = _Salir
+menu.view = _Ver
+menu.fullscreen = _Pantalla completa
+menu.tools = _Herramientas
+menu.settings = _Preferencias…
+menu.help = A_yuda
+menu.about = _Acerca de
+
+idle.ready = Listo para recibir contenido
+idle.hint = Desde el móvil o el PC, elija este dispositivo como TV o reproductor (DLNA).
+idle.remote = Control remoto:
+idle.no_network = No hay ninguna red conectada.
+idle.loading = Cargando…
+idle.now_playing = Reproduciendo:
+idle.paused = En pausa:
+idle.error = No se pudo reproducir el contenido.
+
+settings.title = Preferencias
+settings.name = Nombre en la red
+settings.port = Puerto HTTP
+settings.interface = Interfaz de red
+settings.interface_all = Todas
+settings.language = Idioma
+settings.language_system = Idioma del sistema
+settings.fullscreen_on_play = Pantalla completa al reproducir
+settings.start_fullscreen = Iniciar en pantalla completa
+settings.language_restart = El idioma se aplicará al reiniciar la aplicación.
+
+button.ok = _Aceptar
+button.cancel = _Cancelar
+
+error.title = Error
+error.port = No se pudo abrir el puerto de red. Compruebe que otro programa no lo esté usando.
+error.network = No se pudo iniciar la red.
+error.player = No se pudo iniciar el reproductor de vídeo (mpv).
+
+about.description = Convierte este equipo en un televisor que recibe vídeo, música e imágenes por la red (DLNA). En memoria de la tortuga de la isla Pinta (Chelonoidis abingdonii) y del Solitario George.
+about.license = Licencia MIT

@@ -1,0 +1,18 @@
+/**
+ * @file version.h
+ * @brief Datos de la aplicación. Archivo generado por CMake a partir de version.h.in.
+ */
+#pragma once
+
+#define APP_NAME             "@APP_NAME@"
+#define APP_ID               "@APP_ID@"
+#define APP_VERSION          "@PROJECT_VERSION@"
+#define APP_VERSION_MAJOR    @PROJECT_VERSION_MAJOR@
+#define APP_VERSION_MINOR    @PROJECT_VERSION_MINOR@
+#define APP_VERSION_PATCH    @PROJECT_VERSION_PATCH@
+#define APP_ORGANIZATION     "@APP_ORGANIZATION@"
+#define APP_ORGANIZATION_URL "@APP_ORGANIZATION_URL@"
+#define APP_COPYRIGHT_YEAR   "@APP_COPYRIGHT_YEAR@"
+#define APP_WEBSITE          "@APP_WEBSITE@"
+#define APP_REPOSITORY       "@APP_REPOSITORY@"
+#define APP_AUTHOR           "Carlos N. Perez-Montenegro"

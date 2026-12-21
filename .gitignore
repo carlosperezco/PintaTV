@@ -1,0 +1,7 @@
+build/
+build-*/
+dist/
+instalador/
+docs/
+__pycache__/
+*.tmp

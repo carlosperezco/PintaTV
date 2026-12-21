@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<!--
+  Control remoto web — DonatellaTech. Licencia MIT.
+  Página autónoma (sin librerías ni recursos externos). Se comunica con el
+  receptor por WebSocket en /ws.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Remote</title>
+<style>
+  :root { --bg:#101418; --card:#1a2128; --fg:#e8eef2; --muted:#9fb3c8; --accent:#3aa0ff; --err:#ff6b6b; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f3f6f9; --card:#ffffff; --fg:#14202b; --muted:#5b6b7b; --accent:#0a6fd6; --err:#c62828; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width: 560px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.3rem; margin: 8px 0 2px; }
+  .sub { color: var(--muted); font-size: .9rem; margin-bottom: 16px; }
+  .card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  label { display:block; font-size:.85rem; color:var(--muted); margin-bottom:6px; }
+  input[type=url], input[type=text] { width:100%; padding:12px; border-radius:10px; border:1px solid #3a4652; background:transparent; color:var(--fg); font-size:1rem; }
+  .row { display:flex; gap:10px; align-items:center; }
+  button { flex:1; padding:14px 8px; border:0; border-radius:10px; background:#2b3641; color:var(--fg); font-size:1.05rem; cursor:pointer; }
+  @media (prefers-color-scheme: light) { button { background:#e3e9ef; } }
+  button.primary { background: var(--accent); color:#fff; }
+  button:disabled { opacity:.45; }
+  .now { font-weight:600; word-break: break-word; min-height:1.3em; }
+  .state { color: var(--muted); font-size:.85rem; margin-top:4px; }
+  .time { display:flex; justify-content:space-between; font-variant-numeric: tabular-nums; color:var(--muted); font-size:.85rem; }
+  input[type=range] { width:100%; accent-color: var(--accent); }
+  .hint { color: var(--muted); font-size:.8rem; margin-top:8px; }
+  .msg { color: var(--err); font-size:.9rem; min-height:1.2em; margin-top:8px; }
+  .conn { font-size:.8rem; color: var(--muted); text-align:center; }
+  .gap { height:10px; }
+  select { width:100%; padding:10px; border-radius:10px; border:1px solid #3a4652; background:transparent; color:var(--fg); font-size:1rem; }
+  select option { background: var(--card); color: var(--fg); }
+  .step { display:flex; gap:10px; align-items:center; }
+  .step button { flex:0 0 64px; padding:10px 0; }
+  .step .val { flex:1; text-align:center; font-variant-numeric: tabular-nums; }
+  ol.queue { list-style:none; margin:0; padding:0; max-height: 50vh; overflow:auto; }
+  ol.queue li { padding:10px 8px; border-radius:8px; cursor:pointer; word-break:break-word; }
+  ol.queue li.cur { background: color-mix(in srgb, var(--accent) 22%, transparent); font-weight:600; }
+  ol.queue li .n { color: var(--muted); margin-right:8px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name">—</h1>
+  <div class="sub" data-t="subtitle"></div>
+
+  <div class="card">
+    <label for="url" data-t="link"></label>
+    <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="https://…/video.mp4">
+    <div class="gap"></div>
+    <div class="row"><button id="cast" class="primary" data-t="cast"></button></div>
+    <div class="hint" data-t="hint"></div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="now" id="title"></div>
+    <div class="state" id="state"></div>
+    <div class="gap"></div>
+    <input id="seek" type="range" min="0" max="0" step="1" value="0">
+    <div class="time"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+    <div class="gap"></div>
+    <div class="row">
+      <button id="back" aria-label="-10 s">⏪ 10</button>
+      <button id="toggle" class="primary">▶</button>
+      <button id="fwd" aria-label="+10 s">10 ⏩</button>
+    </div>
+    <div class="gap"></div>
+    <div class="row"><button id="stop">⏹</button></div>
+  </div>
+
+  <div class="card" id="queueCard" hidden>
+    <label id="queueTitle"></label>
+    <ol class="queue" id="queue"></ol>
+    <div class="gap"></div>
+    <div class="row">
+      <button id="prev">⏮</button>
+      <button id="next">⏭</button>
+    </div>
+  </div>
+
+  <div class="card" id="tracksCard" hidden>
+    <div id="audioBox">
+      <label for="audio" data-t="audio"></label>
+      <select id="audio"></select>
+      <div class="gap"></div>
+    </div>
+    <div id="subsBox">
+      <label for="subs" data-t="subtitles"></label>
+      <select id="subs"></select>
+    </div>
+    <div id="subSizeBox" hidden>
+      <div class="gap"></div>
+      <label data-t="subSize"></label>
+      <div class="step"><button id="subSmaller">A−</button><span class="val" id="subSize"></span><button id="subBigger">A+</button></div>
+    </div>
+    <div id="subDelayBox" hidden>
+      <div class="gap"></div>
+      <label data-t="subDelay"></label>
+      <div class="step"><button id="subEarlier">−0.1</button><span class="val" id="subDelay"></span><button id="subLater">+0.1</button></div>
+    </div>
+  </div>
+
+  <div class="card" id="moreCard">
+    <div id="speedBox" hidden>
+      <label for="speed" data-t="speed"></label>
+      <select id="speed">
+        <option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+      </select>
+      <div class="gap"></div>
+    </div>
+    <label for="sleep" data-t="sleep"></label>
+    <select id="sleep">
+      <option value="off" data-t="sleepOff"></option>
+      <option value="after_current" data-t="sleepAfter"></option>
+      <option value="15">15 min</option><option value="30">30 min</option><option value="45">45 min</option>
+      <option value="60">60 min</option><option value="90">90 min</option><option value="120">120 min</option>
+    </select>
+    <div class="hint" id="sleepLeft"></div>
+  </div>
+
+  <div class="card">
+    <label for="vol" data-t="volume"></label>
+    <div class="row">
+      <button id="mute" style="flex:0 0 64px">🔊</button>
+      <input id="vol" type="range" min="0" max="100" step="1" value="100">
+    </div>
+  </div>
+
+  <div class="conn" id="conn"></div>
+</main>
+<script>
+"use strict";
+const T = {
+  es: { subtitle:"Control remoto", link:"Enlace directo al vídeo, audio o imagen", cast:"Enviar a la pantalla",
+        hint:"Debe ser un enlace directo a un archivo o emisión (mp4, mkv, m3u8, mp3…). Las páginas de YouTube u otros servicios no funcionan.",
+        volume:"Volumen", audio:"Audio", subtitles:"Subtítulos", off:"Desactivados", connecting:"Conectando…", connected:"Conectado", disconnected:"Sin conexión. Reintentando…",
+        idle:"Sin contenido", loading:"Cargando…", playing:"Reproduciendo", paused:"En pausa", stopped:"Detenido",
+        ended:"Terminado", error:"Error al reproducir", invalid_url:"El enlace no es válido (debe empezar por http:// o https://).",
+        bad_message:"Mensaje no válido.", unknown_command:"Orden desconocida.",
+        subSize:"Tamaño de los subtítulos", subDelay:"Retraso de los subtítulos (s)", speed:"Velocidad",
+        sleep:"Apagado", sleepOff:"Desactivado", sleepAfter:"Al terminar este", sleepLeft:"Se detendrá en {t}",
+        queueOf:"Cola de {n}", queueOff:"Cola no disponible (¿está abierto {n}?)" },
+  en: { subtitle:"Remote control", link:"Direct link to the video, audio or image", cast:"Send to screen",
+        hint:"It must be a direct link to a file or stream (mp4, mkv, m3u8, mp3…). YouTube or other service pages do not work.",
+        volume:"Volume", audio:"Audio", subtitles:"Subtitles", off:"Off", connecting:"Connecting…", connected:"Connected", disconnected:"Disconnected. Retrying…",
+        idle:"Nothing playing", loading:"Loading…", playing:"Playing", paused:"Paused", stopped:"Stopped",
+        ended:"Finished", error:"Playback error", invalid_url:"Invalid link (it must start with http:// or https://).",
+        bad_message:"Invalid message.", unknown_command:"Unknown command.",
+        subSize:"Subtitle size", subDelay:"Subtitle delay (s)", speed:"Speed",
+        sleep:"Sleep timer", sleepOff:"Off", sleepAfter:"After this one", sleepLeft:"Stops in {t}",
+        queueOf:"Queue of {n}", queueOff:"Queue not available (is {n} open?)" },
+  it: { subtitle:"Telecomando", link:"Link diretto al video, audio o immagine", cast:"Invia allo schermo",
+        hint:"Deve essere un link diretto a un file o a una trasmissione (mp4, mkv, m3u8, mp3…). Le pagine di YouTube o di altri servizi non funzionano.",
+        volume:"Volume", audio:"Audio", subtitles:"Sottotitoli", off:"Disattivati", connecting:"Connessione…", connected:"Connesso", disconnected:"Disconnesso. Nuovo tentativo…",
+        idle:"Nessun contenuto", loading:"Caricamento…", playing:"In riproduzione", paused:"In pausa", stopped:"Fermo",
+        ended:"Terminato", error:"Errore di riproduzione", invalid_url:"Link non valido (deve iniziare con http:// o https://).",
+        bad_message:"Messaggio non valido.", unknown_command:"Comando sconosciuto.",
+        subSize:"Dimensione dei sottotitoli", subDelay:"Ritardo dei sottotitoli (s)", speed:"Velocità",
+        sleep:"Spegnimento", sleepOff:"Disattivato", sleepAfter:"Alla fine di questo", sleepLeft:"Si fermerà tra {t}",
+        queueOf:"Coda di {n}", queueOff:"Coda non disponibile ({n} è aperto?)" }
+};
+const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
+const L = T[lang] || T.en;
+document.documentElement.lang = T[lang] ? lang : "en";
+document.querySelectorAll("[data-t]").forEach(e => { e.textContent = L[e.dataset.t] || ""; });
+
+const $ = id => document.getElementById(id);
+let ws = null, retry = 500, status = null, dragging = false;
+
+function fmt(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+}
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+function render(s) {
+  status = s;
+  $("name").textContent = s.name || "—";
+  document.title = s.name || "Remote";
+  $("title").textContent = s.title || s.uri || "";
+  $("state").textContent = (L[s.state] || s.state) + (s.state === "error" && s.error ? " — " + s.error : "");
+  const has = !!s.uri;
+  $("toggle").textContent = (s.state === "playing" || s.state === "loading") ? "⏸" : "▶";
+  ["toggle", "stop", "back", "fwd"].forEach(id => $(id).disabled = !has);
+  $("seek").disabled = !has || !(s.duration > 0);
+  if (!dragging) {
+    $("seek").max = Math.max(0, Math.floor(s.duration || 0));
+    $("seek").value = Math.floor(s.position || 0);
+    $("pos").textContent = fmt(s.position);
+  }
+  $("dur").textContent = fmt(s.duration);
+  if (document.activeElement !== $("vol")) $("vol").value = s.volume;
+  $("mute").textContent = s.muted ? "🔇" : "🔊";
+  renderTracks(s.tracks || []);
+  renderSettings(s);
+  followQueue(s.queue || null);
+}
+
+function renderSettings(s) {
+  const caps = s.caps || {};
+  const hasSubs = (s.tracks || []).some(t => t.type === "subtitle");
+  $("subSizeBox").hidden = !caps.subScale || !hasSubs;
+  $("subDelayBox").hidden = !caps.subDelay || !hasSubs;
+  $("subSize").textContent = Math.round((s.subScale || 1) * 100) + " %";
+  $("subDelay").textContent = (s.subDelay || 0).toFixed(1);
+  $("speedBox").hidden = !caps.speed;
+  if (document.activeElement !== $("speed")) $("speed").value = String(s.speed || 1);
+  const sl = s.sleep || { mode: "off", remaining: 0 };
+  if (document.activeElement !== $("sleep")) {
+    if (sl.mode === "timer") {
+      // Opción con el tiempo restante (se actualiza cada segundo mientras reproduce).
+      let o = $("sleep").querySelector("option[data-live]");
+      if (!o) { o = new Option("", "live"); o.dataset.live = "1"; $("sleep").add(o, 2); }
+      o.textContent = fmt(sl.remaining);
+      $("sleep").value = "live";
+    } else {
+      const o = $("sleep").querySelector("option[data-live]"); if (o) o.remove();
+      $("sleep").value = sl.mode;
+    }
+  }
+  $("sleepLeft").textContent = sl.mode === "timer" ? L.sleepLeft.replace("{t}", fmt(sl.remaining)) : "";
+}
+
+// --- Cola del PintaCast que envió (se conecta directamente a él) ---
+let qws = null, qurl = "", qname = "", qdata = null, qretry = null;
+function followQueue(q) {
+  const url = q ? q.url : "";
+  qname = q ? q.name : "";
+  if (url === qurl) { renderQueue(); return; }
+  qurl = url;
+  qdata = null;
+  if (qretry) { clearTimeout(qretry); qretry = null; }
+  if (qws) { qws.onclose = null; qws.close(); qws = null; }
+  if (url) openQueue();
+  renderQueue();
+}
+function openQueue() {
+  const url = qurl;
+  try { qws = new WebSocket(url); } catch (e) { return; }
+  qws.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === "queue" && url === qurl) { qdata = m; renderQueue(); }
+  };
+  qws.onclose = () => {
+    if (url !== qurl) return;
+    qws = null; qdata = null; renderQueue();
+    qretry = setTimeout(() => { qretry = null; if (url === qurl) openQueue(); }, 4000);
+  };
+}
+function qsend(o) { if (qws && qws.readyState === 1) qws.send(JSON.stringify(o)); }
+let queueKey = "";
+function renderQueue() {
+  $("queueCard").hidden = !qurl;
+  if (!qurl) return;
+  $("queueTitle").textContent = (qdata ? L.queueOf : L.queueOff).replace("{n}", (qdata && qdata.name) || qname);
+  const items = qdata ? qdata.items : [];
+  $("prev").disabled = $("next").disabled = !qdata;
+  const key = JSON.stringify([items, qdata && qdata.current]);
+  if (key === queueKey) return;
+  queueKey = key;
+  const ol = $("queue");
+  ol.textContent = "";
+  items.forEach((it, i) => {
+    const li = document.createElement("li");
+    const n = document.createElement("span"); n.className = "n"; n.textContent = (i + 1) + ".";
+    li.append(n, document.createTextNode(it.title + (it.subtitles ? "  ·  CC" : "")));
+    if (qdata.current === i) li.className = "cur";
+    li.onclick = () => qsend({ cmd: "play", index: i });
+    ol.append(li);
+  });
+  const cur = ol.querySelector(".cur"); if (cur) cur.scrollIntoView({ block: "nearest" });
+}
+
+let tracksKey = "";
+function renderTracks(tracks) {
+  const audio = tracks.filter(t => t.type === "audio");
+  const subs = tracks.filter(t => t.type === "subtitle");
+  $("tracksCard").hidden = audio.length < 2 && subs.length === 0;
+  $("audioBox").hidden = audio.length < 2;
+  $("subsBox").hidden = subs.length === 0;
+  const key = JSON.stringify(tracks);
+  if (key === tracksKey) return;   // no se reconstruye si no cambió (no molesta al elegir)
+  tracksKey = key;
+  const fill = (sel, list, withOff) => {
+    sel.textContent = "";
+    if (withOff) sel.add(new Option(L.off, "-1"));
+    let selected = withOff ? "-1" : "";
+    list.forEach(t => { sel.add(new Option(t.label || ("#" + t.id), String(t.id))); if (t.selected) selected = String(t.id); });
+    sel.value = selected;
+  };
+  fill($("audio"), audio, false);
+  fill($("subs"), subs, true);
+}
+
+function connect() {
+  $("conn").textContent = L.connecting;
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => { retry = 500; $("conn").textContent = L.connected; };
+  ws.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === "status") { render(m); $("msg").textContent = ""; }
+    else if (m.type === "error") $("msg").textContent = L[m.code] || m.code;
+  };
+  ws.onclose = () => {
+    $("conn").textContent = L.disconnected;
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 8000);
+  };
+}
+
+$("cast").onclick = () => {
+  const url = $("url").value.trim();
+  if (!/^(https?|rtsp|rtmp|mms):\/\//i.test(url)) { $("msg").textContent = L.invalid_url; return; }
+  send({ cmd: "load", url });
+};
+$("url").addEventListener("keydown", e => { if (e.key === "Enter") $("cast").click(); });
+$("toggle").onclick = () => send({ cmd: "toggle" });
+$("stop").onclick = () => send({ cmd: "stop" });
+$("back").onclick = () => send({ cmd: "seekBy", delta: -10 });
+$("fwd").onclick = () => send({ cmd: "seekBy", delta: 10 });
+$("seek").addEventListener("input", () => { dragging = true; $("pos").textContent = fmt($("seek").value); });
+$("seek").addEventListener("change", () => { dragging = false; send({ cmd: "seek", position: Number($("seek").value) }); });
+$("vol").addEventListener("input", () => send({ cmd: "volume", value: Number($("vol").value) }));
+$("mute").onclick = () => send({ cmd: "mute", value: !(status && status.muted) });
+$("audio").onchange = () => send({ cmd: "audio", id: Number($("audio").value) });
+$("subs").onchange = () => send({ cmd: "subtitle", id: Number($("subs").value) });
+const subScale = () => (status && status.subScale) || 1, subDelay = () => (status && status.subDelay) || 0;
+$("subSmaller").onclick = () => send({ cmd: "subScale", value: Math.max(0.3, Math.round((subScale() - 0.1) * 10) / 10) });
+$("subBigger").onclick = () => send({ cmd: "subScale", value: Math.min(4, Math.round((subScale() + 0.1) * 10) / 10) });
+$("subEarlier").onclick = () => send({ cmd: "subDelay", value: Math.round((subDelay() - 0.1) * 10) / 10 });
+$("subLater").onclick = () => send({ cmd: "subDelay", value: Math.round((subDelay() + 0.1) * 10) / 10 });
+$("speed").onchange = () => { send({ cmd: "speed", value: Number($("speed").value) }); $("speed").blur(); };
+$("sleep").onchange = () => {
+  const v = $("sleep").value;
+  if (v === "live") return;
+  if (v === "off" || v === "after_current") send({ cmd: "sleep", mode: v });
+  else send({ cmd: "sleep", mode: "timer", minutes: Number(v) });
+  $("sleep").blur();
+};
+$("prev").onclick = () => qsend({ cmd: "previous" });
+$("next").onclick = () => qsend({ cmd: "next" });
+
+connect();
+</script>
+</body>
+</html>
