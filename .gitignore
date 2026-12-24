@@ -5,5 +5,3 @@ instalador/
 docs/
 __pycache__/
 *.tmp
-dist-personal/
-ppa/
