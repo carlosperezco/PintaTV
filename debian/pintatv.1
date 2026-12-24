@@ -1,0 +1,47 @@
+.TH PINTATV 1 "December 2026" "PintaTV 1.0.0" "User Commands"
+.SH NAME
+pintatv \- UPnP AV / DLNA media renderer: turn this computer into a network TV
+.SH SYNOPSIS
+.B pintatv
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+PintaTV makes this computer appear on the local network as a TV (a UPnP AV
+MediaRenderer). Phones, PCs, media servers and PintaCast can send videos, music,
+pictures and network streams to it; it plays them with libmpv. It also serves a
+remote control for any web browser, by default at http://<this-computer>:39520/.
+.PP
+It does not store playlists or history. Its settings are kept in
+\fI~/.config/donatellatech/pintatv/settings.conf\fR.
+.SH OPTIONS
+.TP
+.B \-\-version
+Show the version.
+.TP
+.B \-\-help
+Show the help.
+.TP
+.B \-\-list
+List the available receivers (protocols).
+.TP
+.B \-\-headless
+No window or video: simulated player, for network tests.
+.TP
+.BI \-\-name " NAME"
+Network name for this run (not saved).
+.TP
+.BI \-\-port " N"
+HTTP port for this run (not saved).
+.TP
+.B \-\-verbose
+Detailed log.
+.SH NOTES
+Senders and TVs must be on the same local network; discovery uses multicast
+(SSDP, 239.255.255.250:1900). DLNA is a trademark of the Digital Living Network
+Alliance; PintaTV is not DLNA-certified.
+.SH SEE ALSO
+.BR pintacast (1),
+.BR mpv (1)
+.PP
+https://donatellatech.com/Pinta/
+.SH AUTHOR
+Carlos N. Perez-Montenegro (DonatellaTech) <contacto@donatellatech.com>
