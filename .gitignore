@@ -7,3 +7,8 @@ __pycache__/
 *.tmp
 dist-personal/
 ppa/
+
+# Instalador personal (no se publica)
+empaquetar_windows_personal.sh
+packaging/windows/pintatv-personal.nsi
+dist-personal/
