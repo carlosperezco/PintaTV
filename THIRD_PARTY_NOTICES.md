@@ -16,7 +16,7 @@ you build:
 **Patents.** Some audio and video formats (for example H.264 or HEVC) may be covered by
 patents in some countries. PintaTV contains no decoders: it uses those of your system.
 Anyone who distributes binaries with decoders is responsible for the licences that apply
-where they distribute them. This is not legal advice.
+where they distribute them.
 
 **Trademarks.** DLNA® is a trademark of the Digital Living Network Alliance. PintaTV is
 not DLNA-certified; it is compatible with UPnP AV / DLNA devices.

@@ -1,0 +1,24 @@
+Source: pintatv
+Section: video
+Priority: optional
+Maintainer: Carlos N. Perez-Montenegro <contacto@donatellatech.com>
+Build-Depends: debhelper-compat (= 13), cmake, pkgconf, libgtk-3-dev, libmpv-dev
+Standards-Version: 4.6.2
+Homepage: https://donatellatech.com/Pinta/
+Vcs-Browser: https://github.com/carlosperezco/PintaTV
+Vcs-Git: https://github.com/carlosperezco/PintaTV.git
+Rules-Requires-Root: no
+
+Package: pintatv
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: UPnP AV / DLNA media renderer: turn a PC into a network TV
+ PintaTV makes this computer appear on the local network as a TV. Phones,
+ PCs, media servers and PintaCast can send videos, music, pictures and
+ network streams (HLS, HTTP) to it. It plays them with libmpv.
+ .
+ It includes a remote control for any browser: tracks, subtitle size and
+ delay, speed, sleep timer and the sender's play queue.
+ .
+ No account, no cloud, no telemetry and no ads; it does not store
+ playlists or history.

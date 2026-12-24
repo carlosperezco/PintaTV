@@ -118,4 +118,15 @@ add_custom_command(TARGET ${APP_ID} POST_BUILD
 
 install(TARGETS ${APP_ID} RUNTIME DESTINATION bin)
 install(DIRECTORY config lang assets DESTINATION share/${APP_ID})
+
+# Escritorio Linux: entrada del menú de aplicaciones, iconos del tema y ficha AppStream.
+if(UNIX AND NOT APPLE)
+    install(FILES packaging/linux/pintatv.desktop DESTINATION share/applications)
+    install(FILES packaging/linux/com.donatellatech.PintaTV.metainfo.xml DESTINATION share/metainfo)
+    foreach(size 16 24 32 48 64 128 256 512)
+        install(FILES assets/icon-${size}.png
+                DESTINATION share/icons/hicolor/${size}x${size}/apps RENAME pintatv.png)
+    endforeach()
+    install(FILES assets/icon.svg DESTINATION share/icons/hicolor/scalable/apps RENAME pintatv.svg)
+endif()
 install(DIRECTORY core/web DESTINATION share/${APP_ID})

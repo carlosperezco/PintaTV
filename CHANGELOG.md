@@ -3,6 +3,12 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/);
 versionado semántico.
 
+## [Sin publicar]
+- Linux: paquetes para el PPA de Ubuntu (`ppa:osirisco/pinta`): carpeta `debian/` y script
+  `empaquetar_ppa.sh` (incluye el núcleo del submódulo en el archivo .orig).
+- Linux: entrada en el menú de aplicaciones (`packaging/linux/pintatv.desktop`), iconos en el tema
+  `hicolor`, ficha AppStream y página de manual `pintatv(1)`.
+
 ## [1.0.0] — 2026-12-21
 - Capturas de pantalla en `screenshots/` y en los README.
 - Primera versión pública. Se publica solo el código fuente (sin binario: libmpv/FFmpeg con opciones GPL).
