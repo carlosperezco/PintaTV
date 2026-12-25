@@ -9,6 +9,10 @@
  * - Cola compartida: el transmisor que envía es el dueño de la cola y la publica en
  *   ws://<ip>:<puerto>/queue; se lo dice a PintaTV, y cualquier otro PintaCast que controle
  *   ese PintaTV ve la cola y la maneja (modo «controlar»).
+ * - Grupo («enviar a varios»): otros dispositivos reproducen lo mismo que el elegido y siguen
+ *   sus órdenes. Con PintaTV el desfase se corrige ajustando la velocidad (control
+ *   proporcional, ±10 % como máximo) o, si es grande, con un salto; con otros TV, solo con
+ *   saltos cuando la diferencia pasa de 2 s (informan de la posición al segundo).
  *
  * Todas las funciones públicas son seguras entre hilos: encolan el trabajo en el hilo
  * del núcleo. Los callbacks se llaman en ese hilo; la interfaz debe pasarlos a su propio hilo.
@@ -90,6 +94,18 @@ struct QueueInfo {
 /// Temporizador de apagado.
 enum class Sleep { Off, AfterCurrent, Timer };
 
+/// Un dispositivo del grupo (ver Sender::setGroup).
+struct GroupMember {
+    std::string id;
+    std::string name;
+    bool pintaTV = false;      ///< Sincronía fina (canal PintaTV abierto).
+    bool reachable = false;
+    std::string state;         ///< Como Status::state.
+    bool offsetKnown = false;  ///< Ambos reproducen el mismo contenido y se pudo medir.
+    double offset = 0;         ///< Segundos: positivo = va adelantado respecto al elegido.
+    bool synced = false;       ///< Desfase dentro de la tolerancia (0,15 s con PintaTV; 2 s sin él).
+};
+
 struct Status {
     std::string deviceId;      ///< Dispositivo elegido (vacío si ninguno).
     bool reachable = false;    ///< Responde a las consultas.
@@ -108,6 +124,7 @@ struct Status {
     int sleepRemaining = 0;          ///< Segundos (Sleep::Timer).
     std::string error;         ///< Último error (clave de traducción "error.*"), vacío si no hay.
     std::string errorDetail;
+    std::vector<GroupMember> group;  ///< Dispositivos que reproducen lo mismo (vacío: ninguno).
 };
 
 class Sender {
@@ -134,6 +151,10 @@ public:
     // --- Dispositivos ---
     void refresh();                                ///< Nueva búsqueda en la red.
     void selectDevice(const std::string& id);      ///< Vacío: ninguno.
+    /// Grupo: otros dispositivos que reproducen lo mismo que el elegido y siguen sus órdenes
+    /// (reproducir, pausa, parar, buscar, siguiente, velocidad, pistas; el volumen no).
+    /// Solo con la cola propia (no en modo «controlar»). Vacío: ninguno.
+    void setGroup(const std::vector<std::string>& ids);
 
     // --- Cola ---
     void addToQueue(std::vector<QueueItem> items, bool playNow);

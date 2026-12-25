@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <map>
 #include <set>
 #include <system_error>
@@ -58,6 +59,31 @@ constexpr uint64_t kDeviceTtlMs = 100000;   ///< Sin respuesta durante este tiem
 
 using Args = std::vector<std::pair<std::string, std::string>>;
 using Out = std::map<std::string, std::string>;
+
+// Sincronía del grupo («enviar a varios»).
+constexpr double kSyncGain = 0.25;        ///< Control proporcional: corrección de velocidad por segundo de desfase.
+constexpr double kSyncMaxAdjust = 0.10;   ///< Ajuste máximo de velocidad (±10 %).
+constexpr double kSyncDeadband = 0.04;    ///< Por debajo de este desfase (s) no se corrige.
+constexpr double kSyncSpeedRange = 3.0;   ///< Hasta aquí se corrige con la velocidad; más allá, con un salto.
+constexpr double kSyncCoarse = 2.0;       ///< Sin canal PintaTV (posición al segundo): solo saltos por encima de esto.
+constexpr double kSyncSeekLeadFine = 0.3; ///< Adelanto al saltar (lo que tarda en volver a reproducir).
+constexpr double kSyncSeekLeadCoarse = 1.0;
+constexpr double kSyncFineTolerance = 0.15; ///< Desfase que se considera «sincronizado» con PintaTV.
+
+std::string replaceAll(std::string s, const std::string& from, const std::string& to)
+{
+    if (from.empty()) return s;
+    for (size_t pos = s.find(from); pos != std::string::npos; pos = s.find(from, pos + to.size()))
+        s.replace(pos, from.size(), to);
+    return s;
+}
+
+/// Posición estimada ahora a partir de la última medida.
+double estimatePosition(double pos, uint64_t at, const std::string& state, double speed, uint64_t now)
+{
+    if (state != "PLAYING" || !at || now <= at) return pos;
+    return pos + static_cast<double>(now - at) / 1000.0 * (speed > 0 ? speed : 1.0);
+}
 
 std::string urlEncodePath(const std::string& s)
 {
@@ -380,11 +406,13 @@ public:
     bool polling = false;
     int pollCount = 0;
     EventLoop::TimerId wsRetry = 0;
+    uint64_t positionAt = 0;       ///< Cuándo se midió status.position (para estimar la posición actual).
 
     // --- Cola ---
     std::vector<QueueItem> queue;
     int current = -1;
     std::string currentUrl, currentToken;
+    std::string currentDidl, currentRoot;   ///< Para cargar el elemento actual en el grupo.
     bool seenPlaying = false, userStopped = false;
     uint64_t loadedAt = 0;
     long long lastEnded = -1;      ///< Último contador "ended" de PintaTV (-1: sin referencia aún).
@@ -411,6 +439,31 @@ public:
     Sleep localSleep = Sleep::Off;
     uint64_t localSleepDeadline = 0;
     EventLoop::TimerId localSleepTimer = 0;
+
+    // --- Grupo: otros dispositivos que reproducen lo mismo ---
+    struct Follower {
+        std::string id;
+        std::shared_ptr<WebSocketConnection> ws;
+        bool wsOpen = false;
+        EventLoop::TimerId retry = 0;
+        bool polling = false;
+        bool reachable = false;
+        std::string state, uri;
+        double position = 0;
+        uint64_t positionAt = 0;
+        double speed = 1.0;        ///< La que informa PintaTV.
+        double speedSent = 0;      ///< Última velocidad enviada por la sincronía (0: ninguna).
+        bool canSpeed = false;
+        std::string expectUrl;     ///< URL del elemento actual tal como la recibe este dispositivo.
+        int loadIndex = -1;
+        int loadAttempts = 0;
+        uint64_t loadedAt = 0, lastCorrection = 0, lastStateFix = 0;
+        bool offsetKnown = false;
+        double offset = 0;
+    };
+    std::map<std::string, Follower> followers;
+    std::string leaderState;       ///< Para saber cuánto lleva el elegido en el mismo estado.
+    uint64_t leaderStateSince = 0;
 
     // --- Archivos servidos ---
     struct Served {
@@ -458,6 +511,7 @@ public:
         loop->setInterval(30000, [this] { search(); });
         loop->setInterval(15000, [this] { expire(); });
         loop->setInterval(1000, [this] { poll(); });
+        loop->setInterval(1000, [this] { syncGroup(); });
         thread = std::thread([this] { loop->run(); });
         running = true;
         log::info(kTag, "Transmisor activo; archivos servidos en el puerto " + std::to_string(port));
@@ -480,6 +534,9 @@ public:
         if (thread.joinable()) thread.join();
         if (ws) ws->close();
         ws.reset();
+        for (auto& kv : followers)
+            if (kv.second.ws) kv.second.ws->close();
+        followers.clear();
         if (remote.ws) remote.ws->close();
         remote = Remote();
         queueClients.clear();
@@ -730,6 +787,8 @@ public:
     void selectDevice(const std::string& id)
     {
         if (id == selectedId) return;
+        removeFollower(id);   // El nuevo elegido deja de ser parte del grupo.
+        positionAt = 0;
         if (ws) ws->close();
         ws.reset();
         wsOpen = false;
@@ -786,6 +845,7 @@ public:
         const std::string uri = v.str("uri");
         status.reachable = true;
         status.position = v.num("position");
+        positionAt = util::nowMs();
         status.duration = v.num("duration");
         status.volume = static_cast<int>(v.num("volume", -1));
         status.muted = v.flag("muted");
@@ -1120,10 +1180,323 @@ public:
 
     void sendWs(const char* cmd, double value)
     {
-        if (!ws || !wsOpen) return;
         JsonWriter w;
         w.beginObject().key("cmd").value(cmd).key("value").value(value, 3).endObject();
-        ws->sendText(w.str());
+        if (ws && wsOpen) ws->sendText(w.str());
+        groupWs(w.str());
+        if (std::string(cmd) == "speed")
+            for (auto& kv : followers) kv.second.speedSent = 0;   // La sincronía parte de la nueva velocidad.
+    }
+
+    // =========================================================================
+    // Grupo («enviar a varios»)
+    // =========================================================================
+    Device* deviceById(const std::string& id)
+    {
+        if (id.empty()) return nullptr;
+        for (auto& kv : devices)
+            if (kv.second.described && kv.second.info.id == id) return &kv.second;
+        return nullptr;
+    }
+
+    /// El grupo solo acompaña a la cola propia (no en modo «controlar»).
+    bool groupActive() const { return !followers.empty() && !remoteActive(); }
+
+    void setGroup(const std::vector<std::string>& ids)
+    {
+        std::set<std::string> wanted(ids.begin(), ids.end());
+        wanted.erase(selectedId);
+        wanted.erase(std::string());
+        std::vector<std::string> gone;
+        for (const auto& kv : followers)
+            if (!wanted.count(kv.first)) gone.push_back(kv.first);
+        for (const auto& id : gone) removeFollower(id);
+        for (const auto& id : wanted) {
+            if (followers.count(id)) continue;
+            Follower f;
+            f.id = id;
+            followers[id] = std::move(f);
+            const Device* d = deviceById(id);
+            log::info(kTag, "Grupo: + " + (d ? d->info.name : id));
+            connectFollowerWs(id);
+            pollFollower(id);
+            // Si ya suena algo nuestro, se une (la sincronía lo lleva a la misma posición).
+            if (current >= 0 && !remoteActive() && !currentUrl.empty() &&
+                (status.state == "PLAYING" || status.state == "PAUSED_PLAYBACK"))
+                loadFollower(id);
+        }
+        publishStatus();
+    }
+
+    void removeFollower(const std::string& id)
+    {
+        auto it = followers.find(id);
+        if (it == followers.end()) return;
+        if (it->second.retry) loop->cancel(it->second.retry);
+        auto conn = std::move(it->second.ws);
+        const Device* d = deviceById(id);
+        log::info(kTag, "Grupo: - " + (d ? d->info.name : id));
+        followers.erase(it);
+        if (conn) conn->close();
+    }
+
+    void connectFollowerWs(const std::string& id)
+    {
+        auto it = followers.find(id);
+        Device* d = deviceById(id);
+        if (it == followers.end() || !d || !d->hasWs || it->second.ws) return;
+        WebSocketConnection::Handlers h;
+        h.onOpen = [this, id] {
+            auto f = followers.find(id);
+            if (f != followers.end()) f->second.wsOpen = true;
+        };
+        h.onMessage = [this, id](const std::string& m) { onFollowerWs(id, m); };
+        h.onClose = [this, id] {
+            auto f = followers.find(id);
+            if (f == followers.end()) return;
+            f->second.wsOpen = false;
+            f->second.ws.reset();
+            if (!f->second.retry)
+                f->second.retry = loop->setTimeout(5000, [this, id] {
+                    auto g = followers.find(id);
+                    if (g == followers.end()) return;
+                    g->second.retry = 0;
+                    connectFollowerWs(id);
+                });
+        };
+        it->second.ws = WebSocketConnection::connect(*loop, d->wsUrl, std::move(h));
+    }
+
+    void onFollowerWs(const std::string& id, const std::string& m)
+    {
+        JsonValue v;
+        if (!parseJson(m, v) || !v.isObject() || v.str("type") != "status") return;
+        auto it = followers.find(id);
+        if (it == followers.end()) return;
+        Follower& f = it->second;
+        f.uri = v.str("uri");
+        f.state = transportFromVtv(v.str("state"), !f.uri.empty());
+        f.position = v.num("position");
+        f.positionAt = util::nowMs();
+        f.speed = v.num("speed", 1.0);
+        f.reachable = true;
+        f.canSpeed = false;
+        if (const JsonValue* caps = v.get("caps"); caps && caps->isObject()) f.canSpeed = caps->flag("speed");
+    }
+
+    /// Estado de un dispositivo del grupo sin canal PintaTV (SOAP).
+    void pollFollower(const std::string& id)
+    {
+        auto it = followers.find(id);
+        if (it == followers.end()) return;
+        Device* d = deviceById(id);
+        if (!d) {
+            it->second.reachable = false;
+            return;
+        }
+        if (it->second.wsOpen || it->second.polling) return;
+        it->second.polling = true;
+        avtOn(d, "GetTransportInfo", {}, [this, id](bool ok, const Out& o, int) {
+            auto f = followers.find(id);
+            if (f == followers.end()) return;
+            Device* d2 = deviceById(id);
+            if (!ok || !d2) {
+                f->second.polling = false;
+                f->second.reachable = false;
+                return;
+            }
+            const std::string state = o.count("CurrentTransportState") ? o.at("CurrentTransportState") : "";
+            avtOn(d2, "GetPositionInfo", {}, [this, id, state](bool ok2, const Out& p, int) {
+                auto g = followers.find(id);
+                if (g == followers.end()) return;
+                Follower& fl = g->second;
+                fl.polling = false;
+                if (fl.wsOpen) return;   // Mientras tanto se abrió el canal PintaTV: manda ese.
+                fl.reachable = true;
+                fl.state = state;
+                if (ok2) {
+                    const double pos = util::parseTime(p.count("RelTime") ? p.at("RelTime") : "");
+                    // RelTime va al segundo: la mitad del segundo es la mejor estimación.
+                    fl.position = pos > 0 ? pos + 0.5 : 0;
+                    fl.positionAt = util::nowMs();
+                    fl.uri = p.count("TrackURI") ? std::string(util::trim(p.at("TrackURI"))) : "";
+                }
+            });
+        });
+    }
+
+    /// Carga el elemento actual en un dispositivo del grupo (con su propia ruta hasta este equipo).
+    void loadFollower(const std::string& id)
+    {
+        auto it = followers.find(id);
+        Device* d = deviceById(id);
+        if (it == followers.end() || !d || currentUrl.empty() || current < 0) return;
+        const std::string root = mediaBase(*d);
+        std::string url = currentUrl, didl = currentDidl;
+        if (!currentRoot.empty() && root != currentRoot) {
+            url = replaceAll(url, currentRoot, root);
+            didl = replaceAll(didl, currentRoot, root);
+        }
+        Follower& f = it->second;
+        if (f.loadIndex != current || f.expectUrl != url) f.loadAttempts = 0;
+        ++f.loadAttempts;
+        f.loadIndex = current;
+        f.expectUrl = url;
+        f.loadedAt = util::nowMs();
+        f.lastCorrection = f.loadedAt;
+        f.offsetKnown = false;
+        f.speedSent = 0;
+        log::info(kTag, "Grupo: enviando también a " + d->info.name);
+        const int index = current;
+        // Como con el elegido: algunos TV no aceptan contenido nuevo sin un Stop antes.
+        avtOn(d, "Stop", {}, [this, id, url, didl, index](bool, const Out&, int) {
+            Device* d2 = deviceById(id);
+            if (!d2 || !followers.count(id) || current != index) return;
+            avtOn(d2, "SetAVTransportURI", {{"CurrentURI", url}, {"CurrentURIMetaData", didl}},
+                  [this, id, index](bool ok, const Out&, int code) {
+                      Device* d3 = deviceById(id);
+                      if (!d3 || !followers.count(id) || current != index) return;
+                      if (!ok) {
+                          log::warn(kTag, "Grupo: " + d3->info.name + " no acepta el contenido (" +
+                                              std::to_string(code) + ")");
+                          return;
+                      }
+                      avtOn(d3, "Play", {{"Speed", "1"}});
+                  });
+        });
+    }
+
+    /// Orden SOAP sin argumentos (salvo la velocidad de Play) a todo el grupo.
+    void groupCmd(const char* action)
+    {
+        if (!groupActive()) return;
+        const uint64_t now = util::nowMs();
+        const bool isPlay = std::string(action) == "Play";
+        for (auto& kv : followers) {
+            Device* d = deviceById(kv.first);
+            if (!d) continue;
+            kv.second.lastStateFix = now;
+            kv.second.lastCorrection = now;
+            avtOn(d, action, isPlay ? Args{{"Speed", "1"}} : Args{});
+        }
+    }
+
+    /// Reenvía una orden del canal PintaTV a los del grupo que lo tienen.
+    void groupWs(const std::string& json)
+    {
+        if (!groupActive()) return;
+        for (auto& kv : followers)
+            if (kv.second.ws && kv.second.wsOpen) kv.second.ws->sendText(json);
+    }
+
+    void seekFollower(Follower& f, double s)
+    {
+        if (s < 0) s = 0;
+        if (f.ws && f.wsOpen) {
+            JsonWriter w;
+            w.beginObject().key("cmd").value("seek").key("position").value(s, 3).endObject();
+            f.ws->sendText(w.str());
+        } else if (Device* d = deviceById(f.id)) {
+            avtOn(d, "Seek", {{"Unit", "REL_TIME"}, {"Target", util::formatTime(s)}});
+        }
+        f.position = s;
+        f.positionAt = util::nowMs();
+    }
+
+    void sendFollowerSpeed(Follower& f, double speed)
+    {
+        if (!f.ws || !f.wsOpen) return;
+        JsonWriter w;
+        w.beginObject().key("cmd").value("speed").key("value").value(speed, 3).endObject();
+        f.ws->sendText(w.str());
+        f.speedSent = speed;
+    }
+
+    /// Deja la velocidad de un seguidor igual que la del elegido (si la sincronía la había cambiado).
+    void restoreSpeed(Follower& f, double leaderSpeed)
+    {
+        if (f.speedSent > 0 && std::fabs(f.speedSent - leaderSpeed) > 0.004) sendFollowerSpeed(f, leaderSpeed);
+        f.speedSent = 0;
+    }
+
+    /// Cada segundo: estado de cada seguidor y corrección del desfase.
+    void syncGroup()
+    {
+        if (followers.empty()) return;
+        const uint64_t now = util::nowMs();
+        if (status.state != leaderState) {
+            leaderState = status.state;
+            leaderStateSince = now;
+        }
+        for (auto& kv : followers) {
+            if (!kv.second.wsOpen) {
+                connectFollowerWs(kv.first);
+                pollFollower(kv.first);
+            }
+        }
+        const double leaderSpeed = (wsOpen && status.speed > 0) ? status.speed : 1.0;
+        if (remoteActive() || current < 0) {
+            for (auto& kv : followers) kv.second.offsetKnown = false;
+            publishStatus();
+            return;
+        }
+        const double lp = estimatePosition(status.position, positionAt, status.state, leaderSpeed, now);
+        for (auto& kv : followers) {
+            Follower& f = kv.second;
+            f.offsetKnown = false;
+            Device* d = deviceById(f.id);
+            if (!d || !f.reachable) continue;
+            const bool ours = !f.uri.empty() && (f.uri == f.expectUrl ||
+                                                 (!currentToken.empty() && f.uri.find(currentToken) != std::string::npos));
+            if (!ours) {
+                // No llegó a cargarlo (o lo perdió): se reintenta, pero sin pelear con otro controlador.
+                if (status.state == "PLAYING" && now - f.loadedAt > 15000 && f.loadAttempts < 2) loadFollower(f.id);
+                continue;
+            }
+            if (now - f.loadedAt < 4000 || now - loadedAt < 4000) continue;
+
+            // 1) Mismo estado que el elegido (también si se pausó o paró desde el propio TV).
+            if (f.state != status.state && now - leaderStateSince > 1500 && now - f.lastStateFix > 3000) {
+                const char* action = nullptr;
+                if (status.state == "PLAYING" && (f.state == "PAUSED_PLAYBACK" || f.state == "STOPPED")) action = "Play";
+                else if (status.state == "PAUSED_PLAYBACK" && f.state == "PLAYING") action = "Pause";
+                else if (status.state == "STOPPED" && (f.state == "PLAYING" || f.state == "PAUSED_PLAYBACK")) action = "Stop";
+                if (action) {
+                    f.lastStateFix = now;
+                    f.lastCorrection = now;
+                    avtOn(d, action, std::string(action) == "Play" ? Args{{"Speed", "1"}} : Args{});
+                    continue;
+                }
+            }
+            if (status.state != "PLAYING" || f.state != "PLAYING") {
+                restoreSpeed(f, leaderSpeed);
+                continue;
+            }
+
+            // 2) Desfase.
+            const double fs = f.wsOpen ? (f.speedSent > 0 ? f.speedSent : f.speed) : 1.0;
+            const double diff = estimatePosition(f.position, f.positionAt, f.state, fs, now) - lp;
+            f.offset = diff;
+            f.offsetKnown = true;
+            const bool fine = wsOpen && f.wsOpen;   // Los dos informan de la posición con décimas.
+            if (fine && f.canSpeed && std::fabs(diff) <= kSyncSpeedRange) {
+                // Control proporcional sobre la velocidad: sin cortes ni saltos.
+                const double adj =
+                    std::fabs(diff) < kSyncDeadband ? 0.0 : std::clamp(-kSyncGain * diff, -kSyncMaxAdjust, kSyncMaxAdjust);
+                const double want = leaderSpeed * (1.0 + adj);
+                const double curSpeed = f.speedSent > 0 ? f.speedSent : f.speed;
+                if (std::fabs(want - curSpeed) > 0.004) sendFollowerSpeed(f, want);
+                continue;
+            }
+            const double tol = fine ? (f.canSpeed ? kSyncSpeedRange : 0.5) : kSyncCoarse;
+            if (std::fabs(diff) > tol && now - f.lastCorrection > (fine ? 3000u : 15000u)) {
+                restoreSpeed(f, leaderSpeed);
+                log::info(kTag, "Grupo: " + d->info.name + " desfasado " + std::to_string(diff) + " s: salto");
+                seekFollower(f, lp + (fine ? kSyncSeekLeadFine : kSyncSeekLeadCoarse));
+                f.lastCorrection = now;
+            }
+        }
+        publishStatus();
     }
 
     // =========================================================================
@@ -1169,7 +1542,11 @@ public:
 
     void avt(const std::string& action, Args args, std::function<void(bool, const Out&, int)> done = nullptr)
     {
-        Device* d = selected();
+        avtOn(selected(), action, std::move(args), std::move(done));
+    }
+
+    void avtOn(Device* d, const std::string& action, Args args, std::function<void(bool, const Out&, int)> done = nullptr)
+    {
         if (!d) {
             if (done) done(false, {}, 0);
             return;
@@ -1220,6 +1597,7 @@ public:
                     const double pos = util::parseTime(p.count("RelTime") ? p.at("RelTime") : "");
                     const double dur = util::parseTime(p.count("TrackDuration") ? p.at("TrackDuration") : "");
                     status.position = pos > 0 ? pos : 0;
+                    positionAt = util::nowMs();
                     status.duration = dur > 0 ? dur : 0;
                     uri = p.count("TrackURI") ? std::string(util::trim(p.at("TrackURI"))) : "";
                 }
@@ -1277,6 +1655,23 @@ public:
     void publishStatus()
     {
         status.current = remoteActive() ? remote.current : current;
+        status.group.clear();
+        for (const auto& kv : followers) {
+            GroupMember g;
+            g.id = kv.first;
+            const Device* d = deviceById(kv.first);
+            g.name = d ? d->info.name : kv.first;
+            g.pintaTV = kv.second.wsOpen;
+            g.reachable = d && kv.second.reachable;
+            g.state = kv.second.state;
+            g.offsetKnown = kv.second.offsetKnown;
+            g.offset = kv.second.offset;
+            const double tol = (wsOpen && kv.second.wsOpen) ? kSyncFineTolerance : kSyncCoarse;
+            g.synced = g.offsetKnown && std::fabs(g.offset) <= tol;
+            status.group.push_back(std::move(g));
+        }
+        std::sort(status.group.begin(), status.group.end(),
+                  [](const GroupMember& a, const GroupMember& b) { return a.name < b.name; });
         if (!selectedId.empty() && wsOpen) status.reachable = true;
         if (!wsOpen) {
             // Sin PintaTV: el temporizador lo lleva este transmisor; los ajustes no están disponibles.
@@ -1416,6 +1811,8 @@ public:
         current = index;
         currentUrl = url;
         currentToken = token;
+        currentDidl = didl;
+        currentRoot = root;
         seenPlaying = false;
         userStopped = false;
         loadedAt = util::nowMs();
@@ -1428,6 +1825,7 @@ public:
         publishStatus();
         log::info(kTag, "Enviando [" + std::to_string(index + 1) + "/" + std::to_string(queue.size()) + "] " +
                             item.title + " -> " + d->info.name);
+        for (auto& kv : followers) loadFollower(kv.first);
 
         const std::string id = d->info.id;
         auto load = [this, id, url, didl, index]() {
@@ -1477,9 +1875,14 @@ public:
         }
         userStopped = false;
         avt("Play", {{"Speed", "1"}});
+        groupCmd("Play");
     }
 
-    void pause() { avt("Pause", {}); }
+    void pause()
+    {
+        avt("Pause", {});
+        groupCmd("Pause");
+    }
 
     void togglePause()
     {
@@ -1491,6 +1894,7 @@ public:
     {
         userStopped = true;
         avt("Stop", {});
+        groupCmd("Stop");
     }
 
     void next()
@@ -1510,7 +1914,21 @@ public:
     {
         if (s < 0) s = 0;
         status.position = s;
-        avt("Seek", {{"Unit", "REL_TIME"}, {"Target", util::formatTime(s)}});
+        positionAt = util::nowMs();
+        if (ws && wsOpen) {
+            // PintaTV: con decimales (SOAP solo admite segundos enteros).
+            JsonWriter w;
+            w.beginObject().key("cmd").value("seek").key("position").value(s, 3).endObject();
+            ws->sendText(w.str());
+        } else {
+            avt("Seek", {{"Unit", "REL_TIME"}, {"Target", util::formatTime(s)}});
+        }
+        if (groupActive()) {
+            for (auto& kv : followers) {
+                kv.second.lastCorrection = positionAt;
+                seekFollower(kv.second, s);
+            }
+        }
     }
 
     void setVolume(int v)
@@ -1532,6 +1950,7 @@ public:
         JsonWriter w;
         w.beginObject().key("cmd").value(type == TrackInfo::Type::Audio ? "audio" : "subtitle").key("id").value(id).endObject();
         ws->sendText(w.str());
+        groupWs(w.str());   // Mismo archivo: las pistas tienen los mismos números.
     }
 
     void addToQueue(std::vector<QueueItem> items, bool playNow)
@@ -1614,6 +2033,7 @@ bool Sender::running() const { return impl_->running; }
 
 void Sender::refresh() { impl_->post([this] { impl_->search(); }); }
 void Sender::selectDevice(const std::string& id) { impl_->post([this, id] { impl_->selectDevice(id); }); }
+void Sender::setGroup(const std::vector<std::string>& ids) { impl_->post([this, ids] { impl_->setGroup(ids); }); }
 
 void Sender::addToQueue(std::vector<QueueItem> items, bool playNow)
 {

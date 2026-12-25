@@ -4,6 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/);
 versionado semántico.
 
 ## [Sin publicar]
+- Núcleo del transmisor (`vtvsender`): grupo de dispositivos («enviar a varios») con sincronía
+  (`Sender::setGroup`, `Status::group`). Las búsquedas a PintaTV van por su canal, con décimas.
+  El receptor no cambia.
 - Linux: paquetes para el PPA de Ubuntu (`ppa:osirisco/pinta`): carpeta `debian/` y script
   `empaquetar_ppa.sh` (incluye el núcleo del submódulo en el archivo .orig).
 - Linux: entrada en el menú de aplicaciones (`packaging/linux/pintatv.desktop`), iconos en el tema
